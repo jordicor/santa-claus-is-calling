@@ -1,11 +1,15 @@
+-- NOTE: PRAGMA foreign_keys = ON must be set per-connection in application code, not here.
+
+DROP TABLE IF EXISTS discounts;
+DROP TABLE IF EXISTS calls;
+DROP TABLE IF EXISTS user_details;
+DROP TABLE IF EXISTS users;
 DROP TABLE IF EXISTS role;
 
 CREATE TABLE IF NOT EXISTS role (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     role_name TEXT NOT NULL
 );
-
-DROP TABLE IF EXISTS users;
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -15,8 +19,6 @@ CREATE TABLE IF NOT EXISTS users (
     role_id INTEGER,
     FOREIGN KEY (role_id) REFERENCES role(id)
 );
-
-DROP TABLE IF EXISTS user_details;
 
 CREATE TABLE IF NOT EXISTS user_details (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -30,8 +32,6 @@ CREATE TABLE IF NOT EXISTS user_details (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
-DROP TABLE IF EXISTS calls;
-
 CREATE TABLE IF NOT EXISTS calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -44,7 +44,6 @@ CREATE TABLE IF NOT EXISTS calls (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
-DROP TABLE IF EXISTS discounts;
 CREATE TABLE IF NOT EXISTS discounts (
     code TEXT PRIMARY KEY,
     discount_value REAL,
@@ -57,7 +56,10 @@ CREATE TABLE IF NOT EXISTS discounts (
     FOREIGN KEY (created_by_user_id) REFERENCES users(id)
 );
 
-INSERT INTO discounts (code, discount_value, active, unlimited_usage, unlimited_validity) 
+CREATE INDEX IF NOT EXISTS idx_user_details_user_id ON user_details(user_id);
+CREATE INDEX IF NOT EXISTS idx_calls_user_id ON calls(user_id);
+
+INSERT INTO discounts (code, discount_value, active, unlimited_usage, unlimited_validity)
 VALUES ('TEST100', 100, TRUE, TRUE, TRUE);
 
 INSERT INTO role (role_name)

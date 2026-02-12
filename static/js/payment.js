@@ -45,7 +45,7 @@ function initializePayPalButtons(price) {
                     if (response.ok) {
                         return response.text();
                     }
-                    throw new Error(error_server_response_not_ok);
+                    throw new Error(info.error_server_response_not_ok);
                 }).then(url => {
                     window.location.href = url;
                 }).catch(error => {
@@ -82,7 +82,7 @@ $.post('/apply-discount', {discount_code: discountCode}, function(response) {
     if(response.success && response.newPrice > 0) {
         alert(info.discount_code_validated_alert + response.newPrice);
         var newPrice = response.newPrice;
-        displayPurchaseDetails(response.time, newPrice, response.call_date, response.call_time, response.time_zone);
+        displayPurchaseDetails(response.timer, newPrice, response.call_date, response.call_time, response.time_zone);
         initializePayPalButtons(newPrice);
     } else if (response.success) { 
         // If the backend processes the discount but the resulting price is 0 or no more action is needed (e.g., full coverage by discount)

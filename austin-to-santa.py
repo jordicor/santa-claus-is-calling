@@ -370,6 +370,7 @@ def get_db_connection():
     to prevent resource leaks.
     """
     conn = sqlite3.connect(dbname)
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
@@ -2206,7 +2207,7 @@ async def schedule_call(request: Request, user_id: str = None, call_date: str = 
         conn.commit()
     except sqlite3.Error as e:
         print(f"Update Database error: {e}")
-        return JSONResponse(content={'message': strings_data['error500']}, status_code=500)
+        return JSONResponse(content={'message': 'Internal server error'}, status_code=500)
     finally:
         if close_conn:
             conn.close()
@@ -2373,6 +2374,7 @@ async def schedule_pending_calls():
             if call_datetime > datetime.now(tz):
                 await schedule_call(None, user_id, call['call_date'], call['call_time'], call['time_zone'], conn, close_conn=False)
 
+    conn.close()
     print("Pending calls scheduled")
 
 

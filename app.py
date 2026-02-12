@@ -102,6 +102,7 @@ def verify_token(token, expiration=3600):
 
 def get_db_connection():
     conn = sqlite3.connect(dbname, check_same_thread=False)
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -309,8 +310,8 @@ def get_session_data():
    
 @app.route('/check-email')
 def check_email():
-    email = request.args.get('email').lower()
-    if email: 
+    email = (request.args.get('email') or '').strip().lower()
+    if email:
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("Select * FROM users WHERE email = ?", (email,))
@@ -396,20 +397,16 @@ def payment_success(strings_data):
             session['payment_verified'] = True
             discount_code = session.get('discount_code')
             if discount_code:
-                conn = get_db_connection()
-                cur = conn.cursor()
-                
-                cur.execute("SELECT usage_count, unlimited_usage FROM discounts WHERE code = ?", (discount_code,))
-                discount_info = cur.fetchone()
-                
-                if discount_info and not discount_info[1]:
-                    if discount_info[0] and discount_info[0] > 0:
-                        new_uses = discount_info[0] - 1
-                        cur.execute("UPDATE discounts SET usage_count = ? WHERE code = ?", (new_uses, discount_code))
-                        conn.commit()
-                    elif discount_info[0] == 0:
-                        pass
-                
+                discount_conn = get_db_connection()
+                try:
+                    discount_conn.execute(
+                        "UPDATE discounts SET usage_count = usage_count - 1 WHERE code = ? AND unlimited_usage = 0 AND usage_count > 0",
+                        (discount_code,)
+                    )
+                    discount_conn.commit()
+                finally:
+                    discount_conn.close()
+
             phone_number = session.get('phone_number')
             user_id = session.get('user_id')
             conn = get_db_connection()
@@ -447,7 +444,7 @@ def payment_success_simulated(strings_data):
     session['payment_verified'] = True
     user_id = session.get('user_id')
     phone_number = session.get('phone_number')
-    timer_value = session.get('time', '0')
+    timer_value = int(session.get('time', '0'))
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT verification_code, timer FROM calls WHERE user_id = ?", (user_id,))
@@ -494,9 +491,14 @@ def apply_discount(strings_data):
     code = request.form.get('discount_code')
     conn = get_db_connection()
     cur = conn.cursor()
-    print(code) 
+    print(code)
     cur.execute("SELECT discount_value, active, usage_count, validity_date, unlimited_usage, unlimited_validity FROM discounts WHERE code = ?", (code,))
     discount = cur.fetchone()
+
+    if not discount or not discount[1]:
+        conn.close()
+        return jsonify({'success': False, 'message': strings_data['invalid_discount_code']}), 400
+
     conn.row_factory = sqlite3.Row
     row = conn.execute('''
         SELECT call_date, call_time, time_zone
@@ -512,30 +514,27 @@ def apply_discount(strings_data):
     conn.close()
     base_price = determinate_base_price(timer_value)
     print(base_price)
-    if discount and discount[1]:
-        current_date = datetime.now().date()
-        
-        if not discount[5]:  # If it does not have unlimited validity
-            expiration_date = datetime.strptime(discount[3], '%Y-%m-%d').date()
-            if current_date > expiration_date:
-                return jsonify({'success': False, 'message': strings_data['discount_code_expired']}), 400
+    current_date = datetime.now().date()
 
-        if not discount[4] and discount[2] <= 0:  # If it does not have unlimited uses and the number of uses is 0 or less
-            return jsonify({'success': False, 'message': strings_data['discount_code_depleted']}), 400
-        else:
-            session['discount_code'] = code
-            discount_percent = discount[0] / 100.0
-            apply_discount = base_price * discount_percent
-            new_price = max(base_price - apply_discount, 0)
-            session['discount_price'] = new_price
-            data.update({
-                'success': True, 
-                'newPrice': new_price, 
-                'timer': timer_value,
-            })
-            return jsonify(data)
-    else:
-        return jsonify({'success': False, 'message': strings_data['invalid_discount_code']}), 400
+    if not discount[5]:  # If it does not have unlimited validity
+        expiration_date = datetime.strptime(discount[3], '%Y-%m-%d').date()
+        if current_date > expiration_date:
+            return jsonify({'success': False, 'message': strings_data['discount_code_expired']}), 400
+
+    if not discount[4] and discount[2] <= 0:  # If it does not have unlimited uses and the number of uses is 0 or less
+        return jsonify({'success': False, 'message': strings_data['discount_code_depleted']}), 400
+
+    session['discount_code'] = code
+    discount_percent = discount[0] / 100.0
+    apply_discount = base_price * discount_percent
+    new_price = max(base_price - apply_discount, 0)
+    session['discount_price'] = new_price
+    data.update({
+        'success': True,
+        'newPrice': new_price,
+        'timer': timer_value,
+    })
+    return jsonify(data)
 
 @app.route('/confirm', methods=['GET', 'POST'])
 @handle_language
@@ -565,7 +564,7 @@ def text_moderation(text):
         return moderation_response
     else:
         print("Error receiving moderation results")
-        return render_template('error.html', error_code=500, error_message=strings_data['error500']), 500
+        return render_template('error.html', error_code=500, error_message="Internal server error"), 500
         
 
 @app.route('/start-verification', methods=['POST'])
@@ -812,7 +811,7 @@ def get_user(strings_data):
             c.execute("SELECT id, password FROM users WHERE email=?", (mail,))
             user = c.fetchone()
             
-            if user and check_password(password, user[1]):
+            if user and user[1] and check_password(password, user[1]):
                 session['user_authenticated'] = True
                 session['user_id'] = user[0]
                 session['user_mail'] = mail
@@ -843,27 +842,21 @@ def load_and_display_user_info(user_id, strings_data):
     conn = get_db_connection()
     try:
         c = conn.cursor()
-        
-        c.execute("SELECT lang FROM users WHERE id=?", (user_id,))
-        user_data = c.fetchone()
-        columns_user = [column[0] for column in c.description]
-        c.execute("SELECT * FROM user_details WHERE user_id=?", (user_id,))
-        details_data = c.fetchone()
-        columns_details = [column[0] for column in c.description] 
-        c.execute("SELECT * FROM calls WHERE user_id=?", (user_id,))
 
-        call_data = c.fetchone()
-        columns_call = [column[0] for column in c.description]
-        user = {}
-
-        if user_data:
-            user = dict(zip(columns_user, user_data))
-        if details_data:
-            details = dict(zip(columns_details, details_data))
-            user.update(details)  
-        if call_data:
-            call = dict(zip(columns_call, call_data))
-            user.update(call)  
+        c.execute("""
+            SELECT u.lang,
+                   ud.id AS ud_id, ud.user_id, ud.child_name, ud.father_name,
+                   ud.mother_name, ud.phone_number, ud.gifts, ud.context,
+                   cl.id AS cl_id, cl.call_date, cl.call_time, cl.time_zone,
+                   cl.verification_code, cl.call_job_id, cl.timer
+            FROM users u
+            LEFT JOIN user_details ud ON u.id = ud.user_id
+            LEFT JOIN calls cl ON u.id = cl.user_id
+            WHERE u.id = ?
+        """, (user_id,))
+        row = c.fetchone()
+        columns = [column[0] for column in c.description]
+        user = dict(zip(columns, row)) if row else {}
 
         if user:
             timezones = pytz.all_timezones
@@ -915,7 +908,7 @@ def update_user(strings_data):
             if old_job_id:
                 try:
                     cancel_call(user_id)
-                except JobLookupError:
+                except Exception:
                     c.execute('UPDATE calls SET call_job_id = NULL WHERE user_id = ?', (user_id,))
                     conn.commit()
 

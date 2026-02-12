@@ -27,6 +27,7 @@ async def initiate_call(user_id, phone_number, call_job_id):
 # Function to get user data from the SQLite database and validate
 def get_user_data(user_id):
     conn = sqlite3.connect(dbname)
+    conn.execute("PRAGMA foreign_keys = ON")
     c = conn.cursor()
     c.execute("""
                 SELECT user_details.phone_number, calls.call_job_id
